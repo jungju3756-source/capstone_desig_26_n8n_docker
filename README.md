@@ -1,180 +1,165 @@
-# Docker Workspace
+# Docker 프로젝트 모음
 
-VMware Ubuntu (Zorin OS) 환경에서 Docker Compose로 구성한 서비스 모음입니다.
-
-## 구성 서비스
-
-| 서비스 | 컨테이너명 | 접속 주소 |
-|--------|-----------|----------|
-| Home Assistant | homeassistant | http://localhost:8123 |
-| MySQL | mysql | localhost:3307 |
-| Python 센서 (sensor) | python-sensor | - |
-| Python 센서 (스마트팜) | smartfarm-sensor | - |
-| Grafana | grafana | http://localhost:3001 |
-| n8n | n8n | http://localhost:5678 |
+Docker Compose 기반의 IoT 모니터링 및 AI 챗봇 프로젝트입니다.
 
 ---
 
-## 서비스 상세
+## 프로젝트 구성
 
-### Home Assistant
-- 이미지: `ghcr.io/home-assistant/home-assistant:stable`
-- 설정 파일 경로: `./homeassistant/config`
-- 네트워크: host 모드
+```
+capstone_desig_26_n8n_docker/
+├── docker-compose.yml     ← 스마트팜 모니터링 스택
+├── mysql/                 ← MySQL 초기화 SQL
+├── python-sensor/         ← 일반 온도 센서 시뮬레이터
+├── smartfarm/             ← 스마트팜 다중 센서 시뮬레이터
+└── n8n_ollama/            ← n8n + Ollama AI 챗봇 (이번 과제)
+```
 
-### MySQL
-- 이미지: `mysql:8.0`
-- 외부 포트: `3307` (내부: 3306)
-- root 비밀번호: `qwer1234`
-- 데이터베이스: `jungjudb`
-- 테이블:
-  - `sensor` (컬럼: `id`, `temp`, `created_at`)
-  - `smartfarm` (컬럼: `id`, `temperature`, `humidity`, `soil_moisture`, `light`, `soil_ph`, `created_at`)
-- 데이터 저장 경로: `./mysql/data`
-- 초기화 SQL: `./mysql/init/init.sql`
+---
 
-### Python 센서 (sensor)
-- 5초마다 20.0~40.0 사이 난수(temp)를 생성하여 `jungjudb.sensor` 테이블에 저장
-- MySQL 연결 실패 시 자동 재연결
-- 소스: `./python-sensor/sensor.py`
+## 프로젝트 1: 스마트팜 모니터링 스택
 
-### Python 센서 (스마트팜)
-- 5초마다 아래 센서 데이터를 랜덤 생성하여 `jungjudb.smartfarm` 테이블에 저장
-- 소스: `./smartfarm/sensor.py`
+### 개요
+MySQL + Grafana + n8n + Python 센서를 Docker Compose로 구성한 스마트팜 실시간 모니터링 시스템
 
-| 센서 | 범위 | 정상 범위 |
-|------|------|----------|
+### 구성 서비스
+
+| 서비스 | 포트 | 설명 |
+|--------|------|------|
+| Home Assistant | 8123 | 스마트홈 허브 |
+| MySQL | 3307 | 센서 데이터 저장 |
+| python-sensor | - | 온도 센서 시뮬레이터 (5초 주기) |
+| smartfarm-sensor | - | 스마트팜 다중 센서 시뮬레이터 |
+| Grafana | 3001 | 데이터 시각화 대시보드 |
+| n8n | 5678 | 이상 감지 자동 알림 워크플로우 |
+
+### 시작 방법
+
+```bash
+docker compose up -d
+```
+
+### 센서 데이터 범위
+
+| 센서 | 측정 범위 | 정상 범위 |
+|------|----------|----------|
 | 온도 | 10~40°C | 15~30°C |
 | 습도 | 30~95% | 50~85% |
 | 토양습도 | 10~90% | 30~80% |
-| 조도 | 0~100000 lux | 200~90000 lux |
+| 조도 | 0~100,000 lux | 200~90,000 lux |
 | 토양 pH | 5.0~8.0 | 6.0~7.0 |
 
-### Grafana
-- 이미지: `grafana/grafana:latest`
-- 외부 포트: `3001` (내부: 3000)
-- 관리자 계정: `admin` / `admin`
-- 데이터 저장: Docker named volume (`grafana_data`)
+### n8n 알림 워크플로우
 
-### n8n
-- 이미지: `n8nio/n8n:latest`
-- 외부 포트: `5678`
-- 데이터 저장: Docker named volume (`n8n_data`)
-
----
-
-## Grafana MySQL 데이터소스 설정
-
-1. http://localhost:3001 접속 (admin / admin)
-2. **Connections** → **Add new connection** → **MySQL**
-3. 연결 정보 입력:
-   - Host: `mysql`
-   - Port: `3306`
-   - Database: `jungjudb`
-   - Username: `root`
-   - Password: `qwer1234`
-4. **Save & Test**
-
-## Grafana 스마트팜 대시보드 쿼리
-
-```sql
--- 온도
-SELECT created_at AS time, temperature FROM smartfarm ORDER BY created_at
-
--- 습도
-SELECT created_at AS time, humidity FROM smartfarm ORDER BY created_at
-
--- 토양습도
-SELECT created_at AS time, soil_moisture FROM smartfarm ORDER BY created_at
-
--- 조도
-SELECT created_at AS time, light FROM smartfarm ORDER BY created_at
-
--- 토양 pH
-SELECT created_at AS time, soil_ph FROM smartfarm ORDER BY created_at
+```
+Schedule Trigger (30초) → MySQL 조회 → IF 임계값 체크 → Gmail 발송
 ```
 
-- 패널 타입: Time series
-- 자동 새로고침: 5s
+임계값 조건 (OR):
+- 온도 > 30°C
+- 습도 < 50%
+- 토양습도 < 30%
+- 토양 pH > 7.0 또는 < 6.0
+
+### Grafana 대시보드 설정
+
+1. `http://localhost:3001` 접속 (admin / admin)
+2. Connections → MySQL 데이터소스 추가
+   - Host: `mysql`, Port: `3306`, Database: `jungjudb`
+3. 대시보드 패널 쿼리:
+
+```sql
+SELECT created_at AS time, temperature FROM smartfarm ORDER BY created_at
+SELECT created_at AS time, humidity FROM smartfarm ORDER BY created_at
+SELECT created_at AS time, soil_moisture FROM smartfarm ORDER BY created_at
+```
 
 ---
 
-## n8n 스마트팜 알림 워크플로우
+## 프로젝트 2: n8n + Ollama AI 챗봇
+
+> 📁 `n8n_ollama/` 폴더 참고
+
+### 개요
+n8n workflow + Ollama 로컬 LLM을 Docker로 연동한 AI 챗봇 구현  
+Chat Trigger → HTTP Request(Ollama API) → 응답 추출 구조
 
 ### 구성
+
+| 서비스 | 포트 | 설명 |
+|--------|------|------|
+| n8n | 3000 | Workflow 자동화 및 챗봇 UI |
+| Ollama | 11434 | 로컬 LLM 서버 |
+
+### 사용 모델
+
+| 모델 | 크기 | 특징 |
+|------|------|------|
+| llama3.2:latest | 2.0 GB | 고성능 |
+| llama3.2:1b | 1.3 GB | 빠른 응답 (경량) |
+
+### 시작 방법
+
+```bash
+cd n8n_ollama
+docker compose up -d
+
+# 모델 다운로드
+docker exec ollama ollama pull llama3.2
+docker exec ollama ollama pull llama3.2:1b
 ```
-Schedule Trigger (30초) → MySQL → IF (임계값 체크) → Send Email
+
+### n8n Workflow 구성
+
+```
+[Chat Trigger] → [HTTP Request → Ollama] → [Code → 응답 추출]
 ```
 
-### 임계값 조건 (OR)
-| 센서 | 조건 |
-|------|------|
-| 온도 | > 30°C |
-| 습도 | < 50% |
-| 토양습도 | < 30% |
-| 토양 pH | > 7.0 또는 < 6.0 |
+**HTTP Request 노드 설정:**
+- URL: `http://ollama:11434/api/chat`
+- Method: POST / Body Type: JSON
 
-### MySQL 쿼리
-```sql
-SELECT * FROM smartfarm ORDER BY created_at DESC LIMIT 1
+```json
+{
+  "model": "llama3.2:1b",
+  "messages": [{ "role": "user", "content": "={{ $json.chatInput }}" }],
+  "stream": false
+}
 ```
 
-### 이메일 설정
-- SMTP: `smtp.gmail.com` / Port: `465` / SSL: ON
-- 발신/수신: `jungju3756@gmail.com`
-- Gmail 앱 비밀번호 사용 (2단계 인증 필요)
-
-### 이메일 Body 템플릿
+**Code 노드 (응답 추출):**
+```javascript
+const answer = $input.first().json.message.content;
+return [{ json: { output: answer } }];
 ```
-경고 발생!
 
-온도: {{ $json.temperature }}°C
-습도: {{ $json.humidity }}%
-토양습도: {{ $json.soil_moisture }}%
-조도: {{ $json.light }} lux
-토양 pH: {{ $json.soil_ph }}
+### 주요 트러블슈팅
 
-발생시각: {{ $json.created_at }}
-```
+| 오류 | 원인 | 해결 |
+|------|------|------|
+| Docker 명령어 없음 | Docker Desktop WSL Integration 비활성화 | Docker Desktop 설정에서 WSL distro 토글 ON |
+| 포트 5678 충돌 | Windows 다른 프로세스가 점유 | n8n 포트를 3000으로 변경 |
+| Chat Trigger 응답 실패 | WEBHOOK_URL 미설정 | 환경변수에 `WEBHOOK_URL=http://localhost:3000` 추가 |
+| Ollama body 오류 | Send Body 미설정 | HTTP Request 노드에서 Send Body ON, ContentType JSON 설정 |
+| Native Ollama 노드 오류 | Credential 없이 Publish 불가 | HTTP Request 노드로 Ollama API 직접 호출로 대체 |
+
+> 상세 내용: `n8n_ollama/README.md` 참고
 
 ---
 
-## 실행 명령어
+## 전체 실행 명령어
 
 ```bash
-# 전체 시작
+# 스마트팜 스택
 docker compose up -d
-
-# 전체 중지
 docker compose down
+
+# n8n + Ollama 챗봇
+cd n8n_ollama && docker compose up -d
+cd n8n_ollama && docker compose down
 
 # 로그 확인
 docker compose logs -f
-
-# 특정 서비스 로그
-docker logs python-sensor
-docker logs smartfarm-sensor
-docker logs grafana
-docker logs mysql
 docker logs n8n
-```
-
-## 폴더 구조
-
-```
-docker-ws/
-├── docker-compose.yml
-├── README.md
-├── homeassistant/
-│   └── config/
-├── mysql/
-│   ├── data/
-│   └── init/
-│       └── init.sql
-├── python-sensor/
-│   ├── Dockerfile
-│   └── sensor.py
-└── smartfarm/
-    ├── Dockerfile
-    └── sensor.py
+docker logs ollama
 ```
