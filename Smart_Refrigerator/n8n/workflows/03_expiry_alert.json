@@ -1,0 +1,87 @@
+{
+  "name": "03. 유통기한 임박 알림",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 9 * * *" }]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule: 매일 오전 9시",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM ingredients WHERE expiry_date IS NOT NULL AND expiry_date <= DATE_ADD(CURDATE(), INTERVAL 3 DAY) ORDER BY expiry_date ASC"
+      },
+      "id": "check-expiry",
+      "name": "DB: 임박 재료 조회",
+      "type": "n8n-nodes-base.mySql",
+      "position": [460, 300],
+      "credentials": {
+        "mySql": {
+          "name": "fridge_db"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [{ "value1": "={{ $input.all().length }}", "operation": "larger", "value2": 0 }]
+        }
+      },
+      "id": "if-expiring",
+      "name": "IF: 임박 재료 있음?",
+      "type": "n8n-nodes-base.if",
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst expired  = items.filter(i => new Date(i.json.expiry_date) < new Date());\nconst expiring = items.filter(i => new Date(i.json.expiry_date) >= new Date());\nconsole.log('만료:', expired.map(i=>i.json.name).join(', '));\nconsole.log('임박:', expiring.map(i=>i.json.name).join(', '));\nreturn [{ json: { total: items.length, expired: expired.map(i=>i.json.name), expiring: expiring.map(i=>i.json.name) } }];"
+      },
+      "id": "log-alert",
+      "name": "Function: 알림 로그",
+      "type": "n8n-nodes-base.code",
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://n8n:5678/webhook/ingredient-added",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "trigger", "value": "expiry_check" }
+          ]
+        }
+      },
+      "id": "trigger-recipe-expiry",
+      "name": "레시피 재추천 트리거",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [900, 400]
+    }
+  ],
+  "connections": {
+    "Schedule: 매일 오전 9시": {
+      "main": [[{ "node": "DB: 임박 재료 조회", "type": "main", "index": 0 }]]
+    },
+    "DB: 임박 재료 조회": {
+      "main": [[{ "node": "IF: 임박 재료 있음?", "type": "main", "index": 0 }]]
+    },
+    "IF: 임박 재료 있음?": {
+      "main": [
+        [{ "node": "Function: 알림 로그", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Function: 알림 로그": {
+      "main": [[{ "node": "레시피 재추천 트리거", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "tags": []
+}

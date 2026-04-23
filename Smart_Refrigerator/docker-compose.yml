@@ -1,0 +1,76 @@
+services:
+  php:
+    build: ./php
+    container_name: fridge_php
+    ports:
+      - "80:80"
+    volumes:
+      - ./php/src:/var/www/html
+      - ./uploads:/var/www/html/uploads
+    depends_on:
+      - mariadb
+    environment:
+      DB_HOST: mariadb
+      DB_NAME: fridge_db
+      DB_USER: fridge_user
+      DB_PASSWORD: ${DB_PASSWORD}
+      N8N_BASE_URL: ${N8N_BASE_URL}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY}
+    extra_hosts:
+      - "host-gateway:host-gateway"
+    networks:
+      - fridge_net
+
+  mariadb:
+    image: mariadb:10.11
+    container_name: fridge_mariadb
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: fridge_db
+      MYSQL_USER: fridge_user
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - mariadb_data:/var/lib/mysql
+    networks:
+      - fridge_net
+
+  n8n:
+    image: n8nio/n8n
+    container_name: fridge_n8n
+    restart: always
+    ports:
+      - "5679:5678"
+    environment:
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_USER}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_PASSWORD}
+      DB_TYPE: mysqldb
+      DB_MYSQLDB_HOST: mariadb
+      DB_MYSQLDB_PORT: 3306
+      DB_MYSQLDB_DATABASE: fridge_db
+      DB_MYSQLDB_USER: fridge_user
+      DB_MYSQLDB_PASSWORD: ${DB_PASSWORD}
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      WEBHOOK_URL: http://localhost:5679/
+    depends_on:
+      - mariadb
+    extra_hosts:
+      - "host-gateway:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - fridge_net
+
+# Ollama는 호스트에 직접 설치된 것을 사용 (포트 11434)
+# Docker 컨테이너에서 host-gateway:11434 로 접근
+
+networks:
+  fridge_net:
+    driver: bridge
+
+volumes:
+  mariadb_data:
+  n8n_data:

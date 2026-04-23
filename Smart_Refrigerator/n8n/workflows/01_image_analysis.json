@@ -1,0 +1,139 @@
+{
+  "name": "01. 냉장고 이미지 분석",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "analyze-image",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-image",
+      "name": "Webhook: 이미지 수신",
+      "type": "n8n-nodes-base.webhook",
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.19.0.1:11434/api/generate",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "llava:7b"
+            },
+            {
+              "name": "prompt",
+              "value": "이 냉장고 사진에서 보이는 식재료를 JSON 배열로만 응답해줘. 다른 텍스트는 넣지 마. 형식: [{\"name\":\"재료명\",\"quantity\":\"수량\",\"category\":\"채소|육류|유제품|해산물|조미료|기타\"}]"
+            },
+            {
+              "name": "images",
+              "value": "={{ [$json.image] }}"
+            },
+            {
+              "name": "stream",
+              "value": false
+            }
+          ]
+        },
+        "options": {
+          "timeout": 360000
+        }
+      },
+      "id": "ollama-vision",
+      "name": "Ollama: llava 이미지 분석",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json.response || '';\nlet ingredients = [];\ntry {\n  const match = response.match(/\\[.*\\]/s);\n  if (match) {\n    ingredients = JSON.parse(match[0]);\n  }\n} catch(e) {\n  console.error('파싱 오류:', e.message);\n}\nreturn [{ json: { ingredients, raw: response } }];"
+      },
+      "id": "parse-json",
+      "name": "Function: 재료 JSON 파싱",
+      "type": "n8n-nodes-base.code",
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO analysis_history (image_path, detected_items) VALUES ('{{ $('Webhook: 이미지 수신').item.json.image_path }}', '{{ JSON.stringify($json.ingredients) }}')"
+      },
+      "id": "save-history",
+      "name": "DB: 분석 이력 저장",
+      "type": "n8n-nodes-base.mySql",
+      "position": [900, 200],
+      "credentials": {
+        "mySql": {
+          "name": "fridge_db"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ $json.ingredients.map(i => `INSERT INTO ingredients (name, quantity, category, added_by) VALUES ('${i.name.replace(/'/g,\"''\")}', '${(i.quantity||\"\").replace(/'/g,\"''\")}', '${(i.category||\"기타\").replace(/'/g,\"''\")}', 'image')`).join('; ') }}"
+      },
+      "id": "save-ingredients",
+      "name": "DB: 재료 저장",
+      "type": "n8n-nodes-base.mySql",
+      "position": [900, 400],
+      "credentials": {
+        "mySql": {
+          "name": "fridge_db"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://n8n:5678/webhook/ingredient-added",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "trigger", "value": "image_analysis" }
+          ]
+        }
+      },
+      "id": "trigger-recipe",
+      "name": "레시피 워크플로 트리거",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1120, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: true, ingredients: $('Function: 재료 JSON 파싱').item.json.ingredients } }}"
+      },
+      "id": "response-node",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [1120, 200]
+    }
+  ],
+  "connections": {
+    "Webhook: 이미지 수신": {
+      "main": [[{ "node": "Ollama: llava 이미지 분석", "type": "main", "index": 0 }]]
+    },
+    "Ollama: llava 이미지 분석": {
+      "main": [[{ "node": "Function: 재료 JSON 파싱", "type": "main", "index": 0 }]]
+    },
+    "Function: 재료 JSON 파싱": {
+      "main": [
+        [{ "node": "DB: 분석 이력 저장", "type": "main", "index": 0 }],
+        [{ "node": "DB: 재료 저장", "type": "main", "index": 0 }]
+      ]
+    },
+    "DB: 재료 저장": {
+      "main": [[{ "node": "레시피 워크플로 트리거", "type": "main", "index": 0 }]]
+    },
+    "DB: 분석 이력 저장": {
+      "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "tags": []
+}

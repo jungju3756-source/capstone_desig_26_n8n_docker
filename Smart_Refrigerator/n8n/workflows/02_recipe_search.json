@@ -1,0 +1,169 @@
+{
+  "name": "02. 레시피 추천 + YouTube 검색",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ingredient-added",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-ingredient",
+      "name": "Webhook: 재료 추가 트리거",
+      "type": "n8n-nodes-base.webhook",
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT GROUP_CONCAT(name SEPARATOR ', ') as ingredient_list FROM ingredients"
+      },
+      "id": "get-ingredients",
+      "name": "DB: 전체 재료 조회",
+      "type": "n8n-nodes-base.mySql",
+      "position": [460, 300],
+      "credentials": {
+        "mySql": {
+          "name": "fridge_db"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.19.0.1:11434/api/generate",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "model", "value": "llama3.2:1b" },
+            {
+              "name": "prompt",
+              "value": "={{ `현재 냉장고 재료: ${$json.ingredient_list}\\n\\n이 재료들로 만들 수 있는 한국 요리 3가지를 추천해줘. JSON 배열로만 응답해. 형식: [{\"name\":\"요리명\",\"ingredients\":[\"재료1\",\"재료2\"],\"description\":\"간단한 설명\"}]` }}"
+            },
+            { "name": "stream", "value": false }
+          ]
+        },
+        "options": { "timeout": 180000 }
+      },
+      "id": "ollama-recipe",
+      "name": "Ollama: 레시피 추천",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json.response || '';\nlet recipes = [];\ntry {\n  const match = response.match(/\\[.*\\]/s);\n  if (match) recipes = JSON.parse(match[0]);\n} catch(e) {}\nreturn recipes.map(r => ({ json: r }));"
+      },
+      "id": "parse-recipes",
+      "name": "Function: 레시피 파싱",
+      "type": "n8n-nodes-base.code",
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "recipes",
+        "columns": "name, ingredients, description",
+        "dataMode": "defineBelow",
+        "valuesToSend": {
+          "values": [
+            { "column": "name", "value": "={{ $json.name }}" },
+            { "column": "ingredients", "value": "={{ JSON.stringify($json.ingredients) }}" },
+            { "column": "description", "value": "={{ $json.description }}" }
+          ]
+        }
+      },
+      "id": "save-recipe",
+      "name": "DB: 레시피 저장",
+      "type": "n8n-nodes-base.mySql",
+      "position": [1120, 300],
+      "credentials": {
+        "mySql": {
+          "name": "fridge_db"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/youtube/v3/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "part", "value": "snippet" },
+            { "name": "q", "value": "={{ $json.name + ' 레시피 만들기' }}" },
+            { "name": "type", "value": "video" },
+            { "name": "maxResults", "value": "2" },
+            { "name": "key", "value": "={{ $env.YOUTUBE_API_KEY }}" },
+            { "name": "relevanceLanguage", "value": "ko" }
+          ]
+        }
+      },
+      "id": "youtube-search",
+      "name": "YouTube: 레시피 영상 검색",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.first().json.items || [];\nconst recipeId = $('DB: 레시피 저장').item.json.insertId;\nreturn items.map(item => ({\n  json: {\n    recipe_id: recipeId,\n    youtube_url: `https://www.youtube.com/watch?v=${item.id.videoId}`,\n    title: item.snippet.title,\n    thumbnail: item.snippet.thumbnails?.medium?.url || '',\n    channel: item.snippet.channelTitle\n  }\n}));"
+      },
+      "id": "format-videos",
+      "name": "Function: 영상 데이터 포맷",
+      "type": "n8n-nodes-base.code",
+      "position": [1560, 300]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "recipe_videos",
+        "columns": "recipe_id, youtube_url, title, thumbnail, channel",
+        "dataMode": "defineBelow",
+        "valuesToSend": {
+          "values": [
+            { "column": "recipe_id",   "value": "={{ $json.recipe_id }}" },
+            { "column": "youtube_url", "value": "={{ $json.youtube_url }}" },
+            { "column": "title",       "value": "={{ $json.title }}" },
+            { "column": "thumbnail",   "value": "={{ $json.thumbnail }}" },
+            { "column": "channel",     "value": "={{ $json.channel }}" }
+          ]
+        }
+      },
+      "id": "save-videos",
+      "name": "DB: 영상 저장",
+      "type": "n8n-nodes-base.mySql",
+      "position": [1780, 300],
+      "credentials": {
+        "mySql": {
+          "name": "fridge_db"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: 재료 추가 트리거": {
+      "main": [[{ "node": "DB: 전체 재료 조회", "type": "main", "index": 0 }]]
+    },
+    "DB: 전체 재료 조회": {
+      "main": [[{ "node": "Ollama: 레시피 추천", "type": "main", "index": 0 }]]
+    },
+    "Ollama: 레시피 추천": {
+      "main": [[{ "node": "Function: 레시피 파싱", "type": "main", "index": 0 }]]
+    },
+    "Function: 레시피 파싱": {
+      "main": [[{ "node": "DB: 레시피 저장", "type": "main", "index": 0 }]]
+    },
+    "DB: 레시피 저장": {
+      "main": [[{ "node": "YouTube: 레시피 영상 검색", "type": "main", "index": 0 }]]
+    },
+    "YouTube: 레시피 영상 검색": {
+      "main": [[{ "node": "Function: 영상 데이터 포맷", "type": "main", "index": 0 }]]
+    },
+    "Function: 영상 데이터 포맷": {
+      "main": [[{ "node": "DB: 영상 저장", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": true,
+  "settings": {},
+  "tags": []
+}
